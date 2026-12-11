@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight Recorder — Telemetry</title>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121d2e;--line:#26364c;--muted:#91a3b8;--text:#edf4fb;--green:#39d98a;--red:#ff647c;--blue:#61a8ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,-apple-system,sans-serif}
+main{max-width:900px;margin:auto;padding:22px 16px 40px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px}
+h1{font-size:21px;margin:0} .sub{color:var(--muted);font-size:12px;margin-top:4px}
+.status{border:1px solid var(--line);border-radius:30px;padding:8px 12px;font-size:12px;white-space:nowrap}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-right:7px}
+.status.online .dot{background:var(--green)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:16px;min-width:0}
+.label{font-size:12px;color:var(--muted);margin-bottom:9px}
+.value{font-size:32px;font-weight:650;letter-spacing:-1px}
+.unit{font-size:14px;color:var(--muted);font-weight:400;margin-left:4px}
+.small{font-size:12px;color:var(--muted);margin-top:6px}
+.section{margin:22px 0 10px;font-size:14px;color:#cbd8e8}
+.chartbox{height:220px}
+.wide{grid-column:1/-1}
+footer{color:var(--muted);font-size:11px;line-height:1.5;margin-top:18px}
+@media(max-width:480px){main{padding:16px 12px 30px}.value{font-size:27px}.card{padding:13px}.chartbox{height:190px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div><h1>FLIGHT RECORDER</h1><div class="sub">Панель телеметрии · тестовый режим</div></div>
+ <div class="status" id="status"><span class="dot"></span><span id="statusText">Подключение…</span></div>
+</header>
+<div class="grid">
+ <div class="card"><div class="label">ТЕМПЕРАТУРА 1</div><div class="value" id="t1">—<span class="unit">°C</span></div><div class="small">Датчик 1</div></div>
+ <div class="card"><div class="label">ТЕМПЕРАТУРА 2</div><div class="value" id="t2">—<span class="unit">°C</span></div><div class="small">Датчик 2</div></div>
+ <div class="card"><div class="label">УСКОРЕНИЕ X</div><div class="value" id="ax">—<span class="unit">g</span></div></div>
+ <div class="card"><div class="label">УСКОРЕНИЕ Y</div><div class="value" id="ay">—<span class="unit">g</span></div></div>
+ <div class="card"><div class="label">УСКОРЕНИЕ Z</div><div class="value" id="az">—<span class="unit">g</span></div></div>
+ <div class="card"><div class="label">ОБЩАЯ ПЕРЕГРУЗКА</div><div class="value" id="gload">—<span class="unit">g</span></div><div class="small">√(X² + Y² + Z²)</div></div>
+</div>
+<div class="section">Температура во времени</div>
+<div class="card chartbox"><canvas id="tempChart"></canvas></div>
+<div class="section">Ускорение по осям</div>
+<div class="card chartbox"><canvas id="accChart"></canvas></div>
+<footer>Данные поступают через MQTT. Пока используются тестовые значения. Эта страница не является сертифицированной системой контроля полёта. Не использовать как единственный источник данных или для принятия решений в полёте.</footer>
+</main>
+<script>
+const broker = "wss://broker.hivemq.com:8884/mqtt";
+const topic = "flight_recorder/test/telemetry";
+const statusBox = document.getElementById("status");
+const statusText = document.getElementById("statusText");
+const setStatus = (online, text) => {
+  statusBox.classList.toggle("online", online);
+  statusText.textContent = text;
+};
+const client = mqtt.connect(broker, {
+  clientId: "flight_dashboard_" + Math.random().toString(16).slice(2),
+  clean: true, connectTimeout: 10000, reconnectPeriod: 3000
+});
+client.on("connect", () => {
+  setStatus(true, "На связи");
+  client.subscribe(topic, err => { if(err) setStatus(false, "Ошибка подписки"); });
+});
+client.on("reconnect", () => setStatus(false, "Переподключение…"));
+client.on("offline", () => setStatus(false, "Нет соединения"));
+client.on("error", () => setStatus(false, "Ошибка соединения"));
+
+const labels = [];
+const temp1 = [], temp2 = [], axData = [], ayData = [], azData = [];
+const makeChart = (id, datasets) => new Chart(document.getElementById(id), {
+  type:"line", data:{labels, datasets},
+  options:{responsive:true,maintainAspectRatio:false,animation:false,
+    interaction:{mode:"index",intersect:false},
+    plugins:{legend:{labels:{color:"#cbd8e8"}}},
+    scales:{x:{ticks:{color:"#91a3b8",maxTicksLimit:6},grid:{color:"#26364c"}},
+      y:{ticks:{color:"#91a3b8"},grid:{color:"#26364c"}}}}
+});
+const tempChart = makeChart("tempChart",[
+ {label:"Точка 1 °C",data:temp1,borderColor:"#61a8ff",tension:.25,pointRadius:0},
+ {label:"Точка 2 °C",data:temp2,borderColor:"#39d98a",tension:.25,pointRadius:0}
+]);
+const accChart = makeChart("accChart",[
+ {label:"X g",data:axData,borderColor:"#61a8ff",tension:.25,pointRadius:0},
+ {label:"Y g",data:ayData,borderColor:"#39d98a",tension:.25,pointRadius:0},
+ {label:"Z g",data:azData,borderColor:"#ffb454",tension:.25,pointRadius:0}
+]);
+const put = (id, value, unit) => {
+  const el=document.getElementById(id);
+  el.innerHTML = (Number.isFinite(Number(value)) ? Number(value).toFixed(2) : "—") + '<span class="unit">'+unit+'</span>';
+};
+client.on("message", (_topic, payload) => {
+  try {
+    const d=JSON.parse(payload.toString());
+    put("t1",d.temp1,"°C"); put("t2",d.temp2,"°C");
+    put("ax",d.ax,"g"); put("ay",d.ay,"g"); put("az",d.az,"g");
+    const mag=Math.sqrt(Number(d.ax)**2+Number(d.ay)**2+Number(d.az)**2);
+    put("gload",mag,"g");
+    labels.push(new Date().toLocaleTimeString());
+    temp1.push(Number(d.temp1)); temp2.push(Number(d.temp2));
+    axData.push(Number(d.ax)); ayData.push(Number(d.ay)); azData.push(Number(d.az));
+    if(labels.length>60){labels.shift();[temp1,temp2,axData,ayData,azData].forEach(a=>a.shift());}
+    tempChart.update("none"); accChart.update("none");
+  } catch(e) { console.warn("Некорректное сообщение MQTT",e); }
+});
+</script>
+</body>
+</html>
