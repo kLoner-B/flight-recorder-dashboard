@@ -1,111 +1,818 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Flight Recorder — Telemetry</title>
-<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<style>
-:root{color-scheme:dark;--bg:#0b1220;--panel:#121d2e;--line:#26364c;--muted:#91a3b8;--text:#edf4fb;--green:#39d98a;--red:#ff647c;--blue:#61a8ff}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,-apple-system,sans-serif}
-main{max-width:900px;margin:auto;padding:22px 16px 40px}
-header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px}
-h1{font-size:21px;margin:0} .sub{color:var(--muted);font-size:12px;margin-top:4px}
-.status{border:1px solid var(--line);border-radius:30px;padding:8px 12px;font-size:12px;white-space:nowrap}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-right:7px}
-.status.online .dot{background:var(--green)}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:16px;min-width:0}
-.label{font-size:12px;color:var(--muted);margin-bottom:9px}
-.value{font-size:32px;font-weight:650;letter-spacing:-1px}
-.unit{font-size:14px;color:var(--muted);font-weight:400;margin-left:4px}
-.small{font-size:12px;color:var(--muted);margin-top:6px}
-.section{margin:22px 0 10px;font-size:14px;color:#cbd8e8}
-.chartbox{height:220px}
-.wide{grid-column:1/-1}
-footer{color:var(--muted);font-size:11px;line-height:1.5;margin-top:18px}
-@media(max-width:480px){main{padding:16px 12px 30px}.value{font-size:27px}.card{padding:13px}.chartbox{height:190px}}
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flight Telemetry Dashboard — ESP32</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --card: #131c2e;
+      --border: #23314d;
+      --text: #e6eefb;
+      --muted: #8a9bb8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --accent: #38bdf8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Верхняя панель */
+    .topbar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .status-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--danger);
+      box-shadow: 0 0 10px var(--danger);
+      transition: background 0.2s;
+      flex-shrink: 0;
+    }
+
+    .status-dot.online {
+      background: var(--ok);
+      box-shadow: 0 0 10px var(--ok);
+    }
+
+    .status-dot.connecting {
+      background: var(--warn);
+      box-shadow: 0 0 10px var(--warn);
+    }
+
+    .title-group h1 {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+    }
+
+    .meta {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .controls input {
+      background: #0d1422;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      width: 240px;
+      max-width: 100%;
+    }
+
+    button {
+      background: #1e2d4a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    button:hover { background: #293d63; }
+    button.active {
+      background: #0ea5e9;
+      border-color: #38bdf8;
+      color: #06131f;
+      font-weight: 600;
+    }
+
+    /* Сетка карточек */
+    .grid-temps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+    }
+
+    .grid-main {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 14px;
+    }
+
+    @media (max-width: 860px) {
+      .grid-main { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--muted);
+    }
+
+    .big-value {
+      font-size: 2.3rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+    }
+
+    .unit {
+      font-size: 1rem;
+      font-weight: 500;
+      color: var(--muted);
+      margin-left: 4px;
+    }
+
+    .sub-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .bar-track {
+      height: 7px;
+      background: #0a101c;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--ok);
+      transition: width 0.18s ease, background 0.18s ease;
+    }
+
+    /* Авиагоризонт */
+    .horizon-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    #horizonCanvas {
+      width: 260px;
+      height: 260px;
+      border-radius: 50%;
+      border: 3px solid #33486e;
+      background: #09101c;
+    }
+
+    .angles-row {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .angle-box {
+      background: #0d1524;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      text-align: center;
+    }
+
+    .angle-box .label {
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .angle-box .val {
+      font-size: 1.65rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
+
+    /* График перегрузки */
+    .g-summary {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .g-stats {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.9rem;
+    }
+
+    .badge {
+      background: #0d1524;
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chart-box {
+      position: relative;
+      width: 100%;
+      height: 260px;
+      background: #0a101c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    #gChart {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .c-ok { color: var(--ok); }
+    .c-warn { color: var(--warn); }
+    .c-danger { color: var(--danger); }
+  </style>
 </head>
 <body>
-<main>
-<header>
- <div><h1>FLIGHT RECORDER</h1><div class="sub">Панель телеметрии · тестовый режим</div></div>
- <div class="status" id="status"><span class="dot"></span><span id="statusText">Подключение…</span></div>
-</header>
-<div class="grid">
- <div class="card"><div class="label">ТЕМПЕРАТУРА 1</div><div class="value" id="t1">—<span class="unit">°C</span></div><div class="small">Датчик 1</div></div>
- <div class="card"><div class="label">ТЕМПЕРАТУРА 2</div><div class="value" id="t2">—<span class="unit">°C</span></div><div class="small">Датчик 2</div></div>
- <div class="card"><div class="label">УСКОРЕНИЕ X</div><div class="value" id="ax">—<span class="unit">g</span></div></div>
- <div class="card"><div class="label">УСКОРЕНИЕ Y</div><div class="value" id="ay">—<span class="unit">g</span></div></div>
- <div class="card"><div class="label">УСКОРЕНИЕ Z</div><div class="value" id="az">—<span class="unit">g</span></div></div>
- <div class="card"><div class="label">ОБЩАЯ ПЕРЕГРУЗКА</div><div class="value" id="gload">—<span class="unit">g</span></div><div class="small">√(X² + Y² + Z²)</div></div>
-</div>
-<div class="section">Температура во времени</div>
-<div class="card chartbox"><canvas id="tempChart"></canvas></div>
-<div class="section">Ускорение по осям</div>
-<div class="card chartbox"><canvas id="accChart"></canvas></div>
-<footer>Данные поступают через MQTT. Пока используются тестовые значения. Эта страница не является сертифицированной системой контроля полёта. Не использовать как единственный источник данных или для принятия решений в полёте.</footer>
-</main>
-<script>
-const broker = "wss://broker.hivemq.com:8884/mqtt";
-const topic = "flight_recorder/test/telemetry";
-const statusBox = document.getElementById("status");
-const statusText = document.getElementById("statusText");
-const setStatus = (online, text) => {
-  statusBox.classList.toggle("online", online);
-  statusText.textContent = text;
-};
-const client = mqtt.connect(broker, {
-  clientId: "flight_dashboard_" + Math.random().toString(16).slice(2),
-  clean: true, connectTimeout: 10000, reconnectPeriod: 3000
-});
-client.on("connect", () => {
-  setStatus(true, "На связи");
-  client.subscribe(topic, err => { if(err) setStatus(false, "Ошибка подписки"); });
-});
-client.on("reconnect", () => setStatus(false, "Переподключение…"));
-client.on("offline", () => setStatus(false, "Нет соединения"));
-client.on("error", () => setStatus(false, "Ошибка соединения"));
+  <div class="container">
+    <!-- Шапка -->
+    <div class="topbar">
+      <div class="title-group">
+        <div id="statusDot" class="status-dot connecting"></div>
+        <div>
+          <h1>FLIGHT RECORDER TELEMETRY</h1>
+          <div id="statusText" class="meta">Подключение к брокеру...</div>
+        </div>
+      </div>
 
-const labels = [];
-const temp1 = [], temp2 = [], axData = [], ayData = [], azData = [];
-const makeChart = (id, datasets) => new Chart(document.getElementById(id), {
-  type:"line", data:{labels, datasets},
-  options:{responsive:true,maintainAspectRatio:false,animation:false,
-    interaction:{mode:"index",intersect:false},
-    plugins:{legend:{labels:{color:"#cbd8e8"}}},
-    scales:{x:{ticks:{color:"#91a3b8",maxTicksLimit:6},grid:{color:"#26364c"}},
-      y:{ticks:{color:"#91a3b8"},grid:{color:"#26364c"}}}}
-});
-const tempChart = makeChart("tempChart",[
- {label:"Точка 1 °C",data:temp1,borderColor:"#61a8ff",tension:.25,pointRadius:0},
- {label:"Точка 2 °C",data:temp2,borderColor:"#39d98a",tension:.25,pointRadius:0}
-]);
-const accChart = makeChart("accChart",[
- {label:"X g",data:axData,borderColor:"#61a8ff",tension:.25,pointRadius:0},
- {label:"Y g",data:ayData,borderColor:"#39d98a",tension:.25,pointRadius:0},
- {label:"Z g",data:azData,borderColor:"#ffb454",tension:.25,pointRadius:0}
-]);
-const put = (id, value, unit) => {
-  const el=document.getElementById(id);
-  el.innerHTML = (Number.isFinite(Number(value)) ? Number(value).toFixed(2) : "—") + '<span class="unit">'+unit+'</span>';
-};
-client.on("message", (_topic, payload) => {
-  try {
-    const d=JSON.parse(payload.toString());
-    put("t1",d.temp1,"°C"); put("t2",d.temp2,"°C");
-    put("ax",d.ax,"g"); put("ay",d.ay,"g"); put("az",d.az,"g");
-    const mag=Math.sqrt(Number(d.ax)**2+Number(d.ay)**2+Number(d.az)**2);
-    put("gload",mag,"g");
-    labels.push(new Date().toLocaleTimeString());
-    temp1.push(Number(d.temp1)); temp2.push(Number(d.temp2));
-    axData.push(Number(d.ax)); ayData.push(Number(d.ay)); azData.push(Number(d.az));
-    if(labels.length>60){labels.shift();[temp1,temp2,axData,ayData,azData].forEach(a=>a.shift());}
-    tempChart.update("none"); accChart.update("none");
-  } catch(e) { console.warn("Некорректное сообщение MQTT",e); }
-});
-</script>
+      <div class="controls">
+        <input id="topicInput" type="text" value="flight_recorder/test/telemetry" title="MQTT топик" />
+        <button id="reconnectBtn">Подключить</button>
+        <button id="demoBtn">Демо-режим</button>
+      </div>
+    </div>
+
+    <!-- Блок температур -->
+    <div class="grid-temps">
+      <div class="card">
+        <div class="card-header">
+          <span>Левая головка (PT100 #1)</span>
+          <span id="t1State">--</span>
+        </div>
+        <div class="big-value"><span id="temp1Val">--</span><span class="unit">°C</span></div>
+        <div class="bar-track"><div id="temp1Bar" class="bar-fill"></div></div>
+        <div class="sub-row"><span>Порог: 130 / 160 °C</span><span id="temp1Max">MAX: --</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span>Правая головка (PT100 #2)</span>
+          <span id="t2State">--</span>
+        </div>
+        <div class="big-value"><span id="temp2Val">--</span><span class="unit">°C</span></div>
+        <div class="bar-track"><div id="temp2Bar" class="bar-fill"></div></div>
+        <div class="sub-row">
+          <span>Разница ΔT: <strong id="deltaT">--</strong></span>
+          <span id="temp2Max">MAX: --</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span>Температура на борту (BMI160)</span>
+          <span id="tbState">--</span>
+        </div>
+        <div class="big-value"><span id="tBoardVal">--</span><span class="unit">°C</span></div>
+        <div class="bar-track"><div id="tBoardBar" class="bar-fill"></div></div>
+        <div class="sub-row"><span>Внутри блока электроники</span><span>Порог: 50 / 65 °C</span></div>
+      </div>
+    </div>
+
+    <!-- Авиагоризонт + Перегрузка -->
+    <div class="grid-main">
+      <!-- Roll / Pitch -->
+      <div class="card">
+        <div class="card-header">
+          <span>Ориентация (Roll / Pitch)</span>
+          <span>BMI160</span>
+        </div>
+        <div class="horizon-wrap">
+          <canvas id="horizonCanvas" width="260" height="260"></canvas>
+          <div class="angles-row">
+            <div class="angle-box">
+              <div class="label">Крен (Roll)</div>
+              <div id="rollVal" class="val">0.0°</div>
+            </div>
+            <div class="angle-box">
+              <div class="label">Тангаж (Pitch)</div>
+              <div id="pitchVal" class="val">0.0°</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Общая перегрузка и график -->
+      <div class="card">
+        <div class="card-header">
+          <span>Общая перегрузка (G-Load)</span>
+          <button id="resetPeakBtn" style="padding: 3px 8px; font-size: 0.75rem;">Сброс MAX</button>
+        </div>
+
+        <div class="g-summary">
+          <div class="big-value"><span id="gVal">1.00</span><span class="unit">G</span></div>
+          <div class="g-stats">
+            <div class="badge">MAX: <strong id="gMaxVal" class="c-warn">1.00 G</strong></div>
+            <div class="badge" id="axesVal">X: 0.00 | Y: 0.00 | Z: 1.00</div>
+          </div>
+        </div>
+
+        <div class="chart-box">
+          <canvas id="gChart"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =====================================================
+    // НАСТРОЙКИ ПОРОГОВ И БРОКЕРА
+    // =====================================================
+    const CONFIG = {
+      brokerUrl: "wss://broker.hivemq.com:8884/mqtt",
+      headWarnC: 130,     // Жёлтый порог головок цилиндров (°C)
+      headDangerC: 160,   // Красный порог головок цилиндров (°C)
+      headMaxScaleC: 200, // Максимум полосы прогресса головок
+      boardWarnC: 50,     // Жёлтый порог внутри коробки (°C)
+      boardDangerC: 65,   // Красный порог внутри коробки (°C)
+      boardMaxScaleC: 85,
+      chartPoints: 150    // Количество точек на графике (~30 сек при 5 Гц)
+    };
+
+    // Состояние
+    let client = null;
+    let demoTimer = null;
+    let maxG = 0;
+    let maxT1 = -999;
+    let maxT2 = -999;
+    let lastPacketTime = 0;
+    let packetTimestamps = [];
+    let currentRoll = 0;
+    let currentPitch = 0;
+    const gHistory = new Array(CONFIG.chartPoints).fill(1.0);
+
+    // Элементы DOM
+    const el = {
+      statusDot: document.getElementById("statusDot"),
+      statusText: document.getElementById("statusText"),
+      topicInput: document.getElementById("topicInput"),
+      reconnectBtn: document.getElementById("reconnectBtn"),
+      demoBtn: document.getElementById("demoBtn"),
+      resetPeakBtn: document.getElementById("resetPeakBtn"),
+      temp1Val: document.getElementById("temp1Val"),
+      temp2Val: document.getElementById("temp2Val"),
+      tBoardVal: document.getElementById("tBoardVal"),
+      temp1Bar: document.getElementById("temp1Bar"),
+      temp2Bar: document.getElementById("temp2Bar"),
+      tBoardBar: document.getElementById("tBoardBar"),
+      t1State: document.getElementById("t1State"),
+      t2State: document.getElementById("t2State"),
+      tbState: document.getElementById("tbState"),
+      temp1Max: document.getElementById("temp1Max"),
+      temp2Max: document.getElementById("temp2Max"),
+      deltaT: document.getElementById("deltaT"),
+      rollVal: document.getElementById("rollVal"),
+      pitchVal: document.getElementById("pitchVal"),
+      gVal: document.getElementById("gVal"),
+      gMaxVal: document.getElementById("gMaxVal"),
+      axesVal: document.getElementById("axesVal"),
+      horizonCanvas: document.getElementById("horizonCanvas"),
+      gChart: document.getElementById("gChart")
+    };
+
+    // =====================================================
+    // ОБНОВЛЕНИЕ ИНДИКАТОРОВ
+    // =====================================================
+    function updateTempCard(val, valEl, barEl, stateEl, warnC, dangerC, maxScaleC) {
+      if (typeof val !== "number" || !Number.isFinite(val)) {
+        valEl.textContent = "Н/Д";
+        valEl.className = "c-danger";
+        barEl.style.width = "0%";
+        stateEl.textContent = "ОБРЫВ / ОШИБКА";
+        stateEl.className = "c-danger";
+        return;
+      }
+
+      valEl.textContent = val.toFixed(1);
+      const pct = Math.max(0, Math.min(100, (val / maxScaleC) * 100));
+      barEl.style.width = pct + "%";
+
+      if (val >= dangerC) {
+        valEl.className = "c-danger";
+        barEl.style.background = "var(--danger)";
+        stateEl.textContent = "ПЕРЕГРЕВ";
+        stateEl.className = "c-danger";
+      } else if (val >= warnC) {
+        valEl.className = "c-warn";
+        barEl.style.background = "var(--warn)";
+        stateEl.textContent = "ВЫСОКАЯ";
+        stateEl.className = "c-warn";
+      } else {
+        valEl.className = "";
+        barEl.style.background = "var(--ok)";
+        stateEl.textContent = "НОРМА";
+        stateEl.className = "c-ok";
+      }
+    }
+
+    function applyTelemetry(data) {
+      const now = Date.now();
+      lastPacketTime = now;
+      packetTimestamps.push(now);
+      packetTimestamps = packetTimestamps.filter(t => now - t <= 2000);
+
+      // 1. Температуры головок и борта
+      const t1 = data.temp1;
+      const t2 = data.temp2;
+      const tb = data.t_board;
+
+      updateTempCard(t1, el.temp1Val, el.temp1Bar, el.t1State, CONFIG.headWarnC, CONFIG.headDangerC, CONFIG.headMaxScaleC);
+      updateTempCard(t2, el.temp2Val, el.temp2Bar, el.t2State, CONFIG.headWarnC, CONFIG.headDangerC, CONFIG.headMaxScaleC);
+      updateTempCard(tb, el.tBoardVal, el.tBoardBar, el.tbState, CONFIG.boardWarnC, CONFIG.boardDangerC, CONFIG.boardMaxScaleC);
+
+      if (Number.isFinite(t1)) {
+        if (t1 > maxT1) maxT1 = t1;
+        el.temp1Max.textContent = "MAX: " + maxT1.toFixed(1) + "°";
+      }
+      if (Number.isFinite(t2)) {
+        if (t2 > maxT2) maxT2 = t2;
+        el.temp2Max.textContent = "MAX: " + maxT2.toFixed(1) + "°";
+      }
+      if (Number.isFinite(t1) && Number.isFinite(t2)) {
+        const diff = Math.abs(t1 - t2);
+        el.deltaT.textContent = diff.toFixed(1) + " °C";
+        el.deltaT.className = diff >= 20 ? "c-danger" : (diff >= 10 ? "c-warn" : "c-ok");
+      } else {
+        el.deltaT.textContent = "--";
+        el.deltaT.className = "";
+      }
+
+      // 2. Roll и Pitch
+      if (Number.isFinite(data.roll)) currentRoll = data.roll;
+      if (Number.isFinite(data.pitch)) currentPitch = data.pitch;
+
+      el.rollVal.textContent = (currentRoll >= 0 ? "+" : "") + currentRoll.toFixed(1) + "°";
+      el.pitchVal.textContent = (currentPitch >= 0 ? "+" : "") + currentPitch.toFixed(1) + "°";
+      drawHorizon(currentRoll, currentPitch);
+
+      // 3. Перегрузка (если g не пришло — считаем из ax, ay, az)
+      let g = data.g;
+      if (!Number.isFinite(g) && Number.isFinite(data.ax) && Number.isFinite(data.ay) && Number.isFinite(data.az)) {
+        g = Math.hypot(data.ax, data.ay, data.az);
+      }
+
+      if (Number.isFinite(g)) {
+        el.gVal.textContent = g.toFixed(2);
+        el.gVal.className = g >= 6 ? "c-danger" : (g >= 3 ? "c-warn" : "");
+
+        if (g > maxG) {
+          maxG = g;
+          el.gMaxVal.textContent = maxG.toFixed(2) + " G";
+        }
+
+        gHistory.push(g);
+        if (gHistory.length > CONFIG.chartPoints) gHistory.shift();
+        drawGChart();
+      }
+
+      if (Number.isFinite(data.ax) && Number.isFinite(data.ay) && Number.isFinite(data.az)) {
+        el.axesVal.textContent =
+          `X: ${data.ax.toFixed(2)} | Y: ${data.ay.toFixed(2)} | Z: ${data.az.toFixed(2)}`;
+      }
+    }
+
+    // =====================================================
+    // ОТРИСОВКА АВИАГОРИЗОНТА (CANVAS)
+    // =====================================================
+    function drawHorizon(rollDeg, pitchDeg) {
+      const canvas = el.horizonCanvas;
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width;
+      const h = canvas.height;
+      const cx = w / 2;
+      const cy = h / 2;
+      const pxPerDeg = 2.6;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.save();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, cx - 2, 0, Math.PI * 2);
+      ctx.clip();
+
+      ctx.translate(cx, cy);
+      ctx.rotate((-rollDeg * Math.PI) / 180);
+      const pitchShift = Math.max(-75, Math.min(75, pitchDeg)) * pxPerDeg;
+      ctx.translate(0, pitchShift);
+
+      ctx.fillStyle = "#145388";
+      ctx.fillRect(-w * 2, -h * 2, w * 4, h * 2);
+
+      ctx.fillStyle = "#6e4726";
+      ctx.fillRect(-w * 2, 0, w * 4, h * 2);
+
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-w, 0);
+      ctx.lineTo(w, 0);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(255,255,255,0.75)";
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.font = "11px sans-serif";
+      ctx.textAlign = "right";
+      ctx.lineWidth = 1.5;
+
+      for (let deg = -40; deg <= 40; deg += 10) {
+        if (deg === 0) continue;
+        const y = -deg * pxPerDeg;
+        const halfLen = deg % 20 === 0 ? 34 : 18;
+        ctx.beginPath();
+        ctx.moveTo(-halfLen, y);
+        ctx.lineTo(halfLen, y);
+        ctx.stroke();
+
+        if (deg % 20 === 0) {
+          ctx.fillText(Math.abs(deg), -halfLen - 5, y + 4);
+        }
+      }
+
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx - 52, cy);
+      ctx.lineTo(cx - 16, cy);
+      ctx.lineTo(cx - 10, cy + 8);
+      ctx.moveTo(cx + 52, cy);
+      ctx.lineTo(cx + 16, cy);
+      ctx.lineTo(cx + 10, cy + 8);
+      ctx.stroke();
+
+      ctx.fillStyle = "#facc15";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // =====================================================
+    // ОТРИСОВКА ГРАФИКА ПЕРЕГРУЗКИ (CANVAS)
+    // =====================================================
+    function drawGChart() {
+      const canvas = el.gChart;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+
+      const w = rect.width;
+      const h = rect.height;
+      const padL = 42, padR = 12, padT = 16, padB = 22;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+
+      ctx.clearRect(0, 0, w, h);
+
+      const peakInWindow = Math.max(...gHistory, 1.0);
+      const yMax = Math.max(4, Math.ceil(peakInWindow + 0.5));
+      const yToPx = (val) => padT + plotH - (Math.max(0, Math.min(yMax, val)) / yMax) * plotH;
+
+      ctx.font = "11px sans-serif";
+      ctx.textAlign = "right";
+      const step = yMax <= 6 ? 1 : 2;
+
+      for (let gv = 0; gv <= yMax; gv += step) {
+        const y = yToPx(gv);
+        ctx.strokeStyle = gv === 1 ? "rgba(56, 189, 248, 0.55)" : "rgba(255, 255, 255, 0.08)";
+        ctx.setLineDash(gv === 1 ? [5, 5] : []);
+        ctx.lineWidth = gv === 1 ? 1.5 : 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(w - padR, y);
+        ctx.stroke();
+
+        ctx.fillStyle = gv === 1 ? "#38bdf8" : "#8a9bb8";
+        ctx.fillText(gv + "G", padL - 7, y + 4);
+      }
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      gHistory.forEach((val, i) => {
+        const x = padL + (i / (gHistory.length - 1)) * plotW;
+        const y = yToPx(val);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      ctx.lineTo(padL + plotW, padT + plotH);
+      ctx.lineTo(padL, padT + plotH);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+      grad.addColorStop(0, "rgba(56, 189, 248, 0.30)");
+      grad.addColorStop(1, "rgba(56, 189, 248, 0.01)");
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+
+    // =====================================================
+    // ПОДКЛЮЧЕНИЕ MQTT (WSS)
+    // =====================================================
+    function connectMQTT() {
+      stopDemo();
+      if (client) {
+        client.end(true);
+        client = null;
+      }
+
+      const topic = el.topicInput.value.trim();
+      setStatus("connecting", "Подключение к " + CONFIG.brokerUrl + "...");
+
+      client = mqtt.connect(CONFIG.brokerUrl, {
+        clientId: "dashboard_" + Math.random().toString(16).slice(2, 10),
+        reconnectPeriod: 3000,
+        connectTimeout: 8000,
+        clean: true
+      });
+
+      client.on("connect", () => {
+        setStatus("online", "Подключено • Ожидание данных с борта...");
+        client.subscribe(topic);
+      });
+
+      client.on("message", (_topic, payload) => {
+        try {
+          const data = JSON.parse(payload.toString());
+          applyTelemetry(data);
+        } catch (err) {
+          console.warn("Ошибка JSON:", err);
+        }
+      });
+
+      client.on("reconnect", () => setStatus("connecting", "Переподключение к брокеру..."));
+      client.on("offline",   () => setStatus("offline", "Нет связи с брокером"));
+      client.on("error",     () => setStatus("offline", "Ошибка соединения MQTT"));
+    }
+
+    function setStatus(state, text) {
+      el.statusDot.className = "status-dot " + (state === "online" ? "online" : state === "connecting" ? "connecting" : "");
+      el.statusText.textContent = text;
+    }
+
+    setInterval(() => {
+      if (demoTimer) return;
+      if (!client || !client.connected) return;
+
+      const now = Date.now();
+      const ageSec = (now - lastPacketTime) / 1000;
+      const hz = (packetTimestamps.filter(t => now - t <= 2000).length / 2).toFixed(1);
+
+      if (lastPacketTime === 0) {
+        setStatus("connecting", "Брокер OK • Жду пакеты от ESP32...");
+      } else if (ageSec > 3) {
+        setStatus("connecting", `Связь с бортом потеряна (${ageSec.toFixed(0)} сек)`);
+      } else {
+        setStatus("online", `ОНЛАЙН • ${hz} Гц • топик: ${el.topicInput.value.trim()}`);
+      }
+    }, 1000);
+
+    // =====================================================
+    // ДЕМО-РЕЖИМ ДЛЯ ПРОВЕРКИ БЕЗ ESP32
+    // =====================================================
+    function stopDemo() {
+      if (demoTimer) {
+        clearInterval(demoTimer);
+        demoTimer = null;
+        el.demoBtn.classList.remove("active");
+        el.demoBtn.textContent = "Демо-режим";
+      }
+    }
+
+    function toggleDemo() {
+      if (demoTimer) {
+        stopDemo();
+        connectMQTT();
+        return;
+      }
+
+      if (client) {
+        client.end(true);
+        client = null;
+      }
+
+      el.demoBtn.classList.add("active");
+      el.demoBtn.textContent = "Стоп демо";
+      setStatus("online", "ДЕМО-РЕЖИМ (имитация полёта 5 Гц)");
+
+      let t = 0;
+      demoTimer = setInterval(() => {
+        t += 0.2;
+        const roll  = Math.sin(t * 0.7) * 38;
+        const pitch = Math.sin(t * 0.45) * 18;
+        const g     = 1.0 + Math.abs(Math.sin(t * 0.7)) * 1.9 + (Math.sin(t * 3.1) > 0.92 ? 1.8 : 0);
+
+        applyTelemetry({
+          temp1: 118 + Math.sin(t * 0.2) * 16,
+          temp2: 124 + Math.cos(t * 0.23) * 18,
+          t_board: 34.5 + Math.sin(t * 0.1) * 2.5,
+          roll,
+          pitch,
+          g,
+          ax: Math.sin(pitch * Math.PI / 180),
+          ay: Math.sin(roll * Math.PI / 180) * g * 0.5,
+          az: Math.cos(roll * Math.PI / 180) * g
+        });
+      }, 200);
+    }
+
+    el.reconnectBtn.addEventListener("click", connectMQTT);
+    el.demoBtn.addEventListener("click", toggleDemo);
+    el.resetPeakBtn.addEventListener("click", () => {
+      maxG = 0;
+      maxT1 = -999;
+      maxT2 = -999;
+      el.gMaxVal.textContent = "0.00 G";
+      el.temp1Max.textContent = "MAX: --";
+      el.temp2Max.textContent = "MAX: --";
+    });
+    window.addEventListener("resize", drawGChart);
+
+    drawHorizon(0, 0);
+    drawGChart();
+    connectMQTT();
+  </script>
 </body>
 </html>
